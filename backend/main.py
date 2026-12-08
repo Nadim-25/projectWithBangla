@@ -77,6 +77,11 @@ origins = [
 frontend_url = os.getenv("FRONTEND_URL")
 if frontend_url:
     origins.append(frontend_url)
+    # Also allow the www variant so browsers that resolve www.domain don't get CORS errors
+    if frontend_url.startswith("https://") and not frontend_url.startswith("https://www."):
+        origins.append(frontend_url.replace("https://", "https://www.", 1))
+    elif frontend_url.startswith("http://") and not frontend_url.startswith("http://www."):
+        origins.append(frontend_url.replace("http://", "http://www.", 1))
 
 app.add_middleware(
     CORSMiddleware,
