@@ -840,6 +840,48 @@ Context:
                             "document_id": _correct_ctx.get("document_id"),
                             "page": _correct_ctx.get("page_num"),
                         }]
+                else:
+                    # Circular not in retrieved contexts — do a direct DB lookup.
+                    # This happens for confirmed Q&A answers whose source circular
+                    # was not retrieved by the vector search.
+                    try:
+                        from sqlalchemy import text as _sa_text
+                        _dv_list = list(_dept_variants)
+                        _db_result = session.execute(
+                            _sa_text(
+                                "SELECT e.chapter, e.page_num, d.\"displayName\", d.id,"
+                                " COALESCE(NULLIF(e.subject,''), d.subject, '') AS subject"
+                                " FROM embeddings e"
+                                " JOIN document d ON e.document_id = d.id"
+                                " WHERE d.\"userId\" = :user_id AND ("
+                                + " OR ".join(
+                                    f"e.chapter ILIKE :dept{i}"
+                                    for i in range(len(_dv_list))
+                                )
+                                + ") ORDER BY e.page_num ASC LIMIT 1"
+                            ),
+                            {
+                                "user_id": user_id,
+                                **{f"dept{i}": f"%{d}%{_ans_num_ascii}%"
+                                   for i, d in enumerate(_dv_list)},
+                            }
+                        )
+                        _db_rows = _db_result.fetchone()
+                        if _db_rows:
+                            _db_chapter, _db_page, _db_display, _db_doc_id, _db_subject = _db_rows
+                            _db_ref, _db_date = _parse_chapter_ref_date(_db_chapter or "")
+                            _db_name = _clean_source_name(_db_display or "", _db_chapter or "")
+                            if _db_name:
+                                sources = [{
+                                    "name": _db_name,
+                                    "subject": _db_subject or None,
+                                    "circular_ref": _db_ref,
+                                    "circular_date": _db_date,
+                                    "document_id": _db_doc_id,
+                                    "page": _db_page,
+                                }]
+                    except Exception:
+                        pass
 
         # Don't expose sources when no answer was found.
         # Token-overlap attribution against the fallback phrase is unreliable —
