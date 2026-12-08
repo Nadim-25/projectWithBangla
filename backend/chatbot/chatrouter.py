@@ -743,21 +743,47 @@ Context:
         # may still credit a different document that shares common terminology.
         # Detect the circular reference in the answer and find the matching
         # context chunk — if found, rebuild sources from that chunk instead.
+        # Matches both Bengali ("ডিএফআইএম ... নং-৩৭") and English ("DFIM Circular No. 37")
         _CIRC_IN_ANSWER_RE = re.compile(
+            r'(?:'
             r'(ডিএফআইএম|বিআরপিডি|এসএমইএসপিডি|বিএফআইডি|এফইপিডি|এফসিআরপিডি)'
-            r'[^\n]*?নং-([০-৯\d]+)',
+            r'[^\n]*?নং-([০-৯\d]+)'
+            r'|'
+            r'(DFIM|BRPD|SMESPD|BFID|FEPD|FCRPD)\b[^\n]*?No\.?\s*(\d+)'
+            r')',
         )
+        _BN_TO_ASCII = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
+
         _circ_m = _CIRC_IN_ANSWER_RE.search(answer)
         if _circ_m and sources:
-            _ans_dept = _circ_m.group(1)   # e.g. "ডিএফআইএম"
-            _ans_num  = _circ_m.group(2)   # e.g. "৩৭"
+            # Groups 1+2 = Bengali match, groups 3+4 = English match
+            _ans_dept = (_circ_m.group(1) or _circ_m.group(3) or "").strip()
+            _ans_num_raw = (_circ_m.group(2) or _circ_m.group(4) or "").strip()
+            # Normalize to ASCII so "৩৭" == "37" in chapter comparisons
+            _ans_num_ascii = _ans_num_raw.translate(_BN_TO_ASCII)
+
+            # Bengali dept abbreviation ↔ English abbreviation mapping
+            _DEPT_MAP = {
+                'ডিএফআইএম': 'DFIM', 'বিআরপিডি': 'BRPD',
+                'এসএমইএসপিডি': 'SMESPD', 'বিএফআইডি': 'BFID',
+                'এফইপিডি': 'FEPD', 'এফসিআরপিডি': 'FCRPD',
+            }
+            _dept_variants = {_ans_dept, _DEPT_MAP.get(_ans_dept, _ans_dept),
+                              *[k for k, v in _DEPT_MAP.items() if v == _ans_dept]}
+
             # Check whether the attributed source already matches
             _current_ref = sources[0].get("circular_ref", "")
-            if _ans_dept not in _current_ref or _ans_num not in _current_ref:
-                # Find a context chunk whose chapter matches the answer's circular
+            _ref_ascii = _current_ref.translate(_BN_TO_ASCII)
+            _already_correct = (
+                any(d in _current_ref for d in _dept_variants)
+                and _ans_num_ascii in _ref_ascii
+            )
+            if not _already_correct:
+                # Find a context chunk whose chapter matches any dept variant + number
                 _correct_ctx = next(
                     (c for c in contexts
-                     if _ans_dept in c.get("chapter", "") and _ans_num in c.get("chapter", "")),
+                     if any(d in c.get("chapter", "") for d in _dept_variants)
+                     and _ans_num_ascii in c.get("chapter", "").translate(_BN_TO_ASCII)),
                     None,
                 )
                 if _correct_ctx:
