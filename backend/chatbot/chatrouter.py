@@ -737,6 +737,49 @@ Context:
                         "page": page,
                     })
 
+        # Source correction for confirmed Q&A answers.
+        # When the LLM uses a confirmed Q&A entry, the answer explicitly names
+        # the circular (e.g. "ডিএফআইএম সার্কুলার লেটার নং-৩৭").  Token overlap
+        # may still credit a different document that shares common terminology.
+        # Detect the circular reference in the answer and find the matching
+        # context chunk — if found, rebuild sources from that chunk instead.
+        _CIRC_IN_ANSWER_RE = re.compile(
+            r'(ডিএফআইএম|বিআরপিডি|এসএমইএসপিডি|বিএফআইডি|এফইপিডি|এফসিআরপিডি)'
+            r'[^\n]*?নং-([০-৯\d]+)',
+        )
+        _circ_m = _CIRC_IN_ANSWER_RE.search(answer)
+        if _circ_m and sources:
+            _ans_dept = _circ_m.group(1)   # e.g. "ডিএফআইএম"
+            _ans_num  = _circ_m.group(2)   # e.g. "৩৭"
+            # Check whether the attributed source already matches
+            _current_ref = sources[0].get("circular_ref", "")
+            if _ans_dept not in _current_ref or _ans_num not in _current_ref:
+                # Find a context chunk whose chapter matches the answer's circular
+                _correct_ctx = next(
+                    (c for c in contexts
+                     if _ans_dept in c.get("chapter", "") and _ans_num in c.get("chapter", "")),
+                    None,
+                )
+                if _correct_ctx:
+                    _c_chapter = _correct_ctx.get("chapter") or ""
+                    _c_display = _correct_ctx.get("display_name") or ""
+                    _c_ref, _c_date = _parse_chapter_ref_date(_c_chapter)
+                    if not _c_ref or not _c_date:
+                        _cr, _cd = _extract_meta_from_content(_correct_ctx.get("content", ""))
+                        _c_ref = _c_ref or _cr
+                        _c_date = _c_date or _cd
+                    _c_name = _clean_source_name(_c_display, _c_chapter)
+                    _c_subject = _correct_ctx.get("subject") or ""
+                    if _c_name:
+                        sources = [{
+                            "name": _c_name,
+                            "subject": _c_subject or None,
+                            "circular_ref": _c_ref,
+                            "circular_date": _c_date,
+                            "document_id": _correct_ctx.get("document_id"),
+                            "page": _correct_ctx.get("page_num"),
+                        }]
+
         # Don't expose sources when no answer was found.
         # Token-overlap attribution against the fallback phrase is unreliable —
         # it matches whichever Bengali circular happened to rank highest in the
