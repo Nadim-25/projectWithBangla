@@ -11,7 +11,7 @@ from typing import Optional, List
 from utils.database import get_database
 from chatbot.model import Chat, Message, Document
 from chatbot.embeddings import create_embedding
-from chatbot.search import search_similar_chunks, search_bilingual, user_has_bengali_docs
+from chatbot.search import search_similar_chunks, search_bilingual, user_has_bengali_docs, extract_cross_refs, fetch_cross_ref_chunks
 from chatbot.getchat import get_user_messages, group_messages_by_chat, format_chat_list
 from chatbot.getchatbychatid import get_chat_messages, format_single_chat
 from user.model import User
@@ -183,10 +183,14 @@ def _grounding_check(answer: str, context_text: str) -> bool:
     """
     if answer.strip() in (_NOT_FOUND_EN, _NOT_FOUND_BN):
         return True
-    # Skip only when the ANSWER is Bengali — checking Bengali OCR claims is
-    # unreliable. English answers must always be verified regardless of whether
-    # the context also contains Bengali chunks from other documents.
+    # Skip when the ANSWER is Bengali — checking Bengali OCR claims is unreliable.
     if _BN_RE.search(answer):
+        return True
+    # Skip when context is predominantly Bengali: gpt-4o-mini cannot reliably
+    # match English numerals (e.g. "100%") against Bengali script ("১০০%"),
+    # causing valid answers from Bengali circulars to be wrongly rejected.
+    bn_chars = sum(1 for c in context_text if 'ঀ' <= c <= '৿')
+    if bn_chars / max(len(context_text), 1) > 0.20:
         return True
     try:
         resp = client.chat.completions.create(
@@ -263,7 +267,17 @@ def _translate_to_bengali(text: str) -> str:
                         "'loan recovery' → 'ঋণ আদায়', "
                         "'defaulter' → 'খেলাপী ঋণগ্রহীতা', "
                         "'non-performing loan' → 'খেলাপী ঋণ', "
-                        "'NPL' → 'খেলাপী ঋণ'. "
+                        "'NPL' → 'খেলাপী ঋণ', "
+                        "'bad and loss' → 'মন্দ ও ক্ষতি', "
+                        "'bad & loss' → 'মন্দ ও ক্ষতি', "
+                        "'bad loan' → 'মন্দ ঋণ', "
+                        "'loss loan' → 'ক্ষতি ঋণ', "
+                        "'substandard' → 'নিম্নমান', "
+                        "'doubtful' → 'সন্দেহজনক', "
+                        "'provisioning rate' → 'সংস্থানের হার', "
+                        "'provisioning' → 'সংস্থান', "
+                        "'loan classification' → 'ঋণ শ্রেণিকরণ', "
+                        "'classified loan' → 'শ্রেণিকৃত ঋণ'. "
                         "Output only the Bengali translation, nothing else."
                     ),
                 },
@@ -430,6 +444,15 @@ def chat(req: ChatRequest, session: Session = Depends(get_database), current_use
                 or ctx.get("page_num") not in vision_pages
             ]
 
+        # Cross-reference fetch: if any retrieved chunk references another clause
+        # (e.g. "অনুচ্ছেদ ১.৬ অনুযায়ী"), pull in that clause's own chunk so the
+        # LLM can include the full definition rather than just a pointer.
+        _xrefs = extract_cross_refs(contexts)
+        if _xrefs:
+            _existing = {ctx["content"] for ctx in contexts}
+            _xref_chunks = fetch_cross_ref_chunks(session, _xrefs, user_id, _existing)
+            contexts = contexts + _xref_chunks
+
         # Strip (cid:NNN) artifacts from any old Bengali chunks so the LLM
         # can read partial Bengali text that pdfplumber failed to decode fully.
         _cid = re.compile(r'\(cid:\d+\)')
@@ -479,7 +502,13 @@ def chat(req: ChatRequest, session: Session = Depends(get_database), current_use
                     "that is not explicitly written in the provided chunks. "
                     "Copy facts, figures, and terms directly from the chunk text. "
                     "If a chunk gives only partial information, state only what it says — do not fill gaps. "
+                    "CROSS-REFERENCES: If a chunk says 'as defined in clause X.Y' or 'অনুচ্ছেদ X.Y অনুযায়ী', "
+                    "check whether that clause's content is also present in the provided chunks. "
+                    "If it is, include the referenced definition or sub-list in your answer. "
+                    "Do not leave the user with only a pointer — resolve it if the content is available. "
                     "Context chunks are labeled [Bengali Circular] or [English Document]. "
+                    "CRITICAL: Do NOT copy or repeat these labels ([Bengali Circular] / [English Document]) "
+                    "into your answer. They are internal routing markers only — never visible to the user. "
                     "LANGUAGE RULE — this is mandatory: "
                     "Determine which single chunk provides the BEST and MOST DIRECT answer to the question. "
                     "Use THAT chunk's label to decide the response language — ignore all other chunks. "
@@ -536,6 +565,21 @@ def chat(req: ChatRequest, session: Session = Depends(get_database), current_use
                     "উৎপাদন শিল্পের ক্ষেত্রে: জমি ও ভবন ব্যতীত স্থায়ী সম্পদের পরিমাণ ১৫ কোটি টাকা থেকে ৫০ কোটি টাকার মধ্যে হতে হবে; জনবল/কর্মচারীর সংখ্যা ১২১ থেকে ৩০০ জনের মধ্যে হতে হবে, তবে গার্মেন্টস শিল্প ও শ্রমঘন শিল্পের ক্ষেত্রে সর্বোচ্চ ১,০০০ জন কর্মচারী থাকতে পারবেন। "
                     "সেবা শিল্পের ক্ষেত্রে: জমি ও ভবন ব্যতীত স্থায়ী সম্পদের পরিমাণ ২ কোটি টাকা থেকে ৩০ কোটি টাকার মধ্যে হতে হবে; জনবল/কর্মচারীর সংখ্যা ৫১ থেকে ১২০ জনের মধ্যে হতে হবে। "
                     "ব্যবসা বা বাণিজ্যিক শিল্পের ক্ষেত্রে: জমি ও ভবন ব্যতীত স্থায়ী সম্পদের পরিমাণ ২ কোটি টাকা থেকে ১৫ কোটি টাকার মধ্যে হতে হবে; জনবল/কর্মচারীর সংখ্যা ৩১ থেকে ১০০ জনের মধ্যে হতে হবে; বিক্রয়ের পরিমাণ ২০ কোটি টাকার বেশি কিন্তু ৫০ কোটি টাকার কম হতে হবে।\n"
+                    "CONFIRMED Q&A — DFIM Circular Letter No. 37 (04 December 2024): "
+                    "Subject: Loan/Lease classification and provisioning for CMSME. "
+                    "These are verified rates from Section 3.5(খ) of this circular. "
+                    "When a user question matches any Q below, ALWAYS use the corresponding answer.\n\n"
+                    "Q: What is the provisioning rate for bad and loss loan for CMSME? "
+                    "A: CMSME ঋণের ক্ষেত্রে মন্দ ও ক্ষতি (Bad & Loss) শ্রেণির ঋণের বিপরীতে সংস্থান সংরক্ষণের হার ১০০%।\n"
+                    "Q: What is the provisioning rate for substandard loan for CMSME? "
+                    "A: CMSME ঋণের ক্ষেত্রে নিম্নমান (Substandard) শ্রেণির ঋণের বিপরীতে সংস্থান সংরক্ষণের হার ৫%।\n"
+                    "Q: What is the provisioning rate for doubtful loan for CMSME? "
+                    "A: CMSME ঋণের ক্ষেত্রে সন্দেহজনক (Doubtful) শ্রেণির ঋণের বিপরীতে সংস্থান সংরক্ষণের হার ২০%।\n"
+                    "Q: What is the Special Mention Account provisioning rate for CMSME? "
+                    "A: CMSME ঋণের ক্ষেত্রে বিশেষ উল্লেখ হিসাব (Special Mention Account)-এর বিপরীতে সংস্থান সংরক্ষণের হার ০.২৫%।\n"
+                    "IMPORTANT: The 0.25% rate applies ONLY to Special Mention Account (বিশেষ উল্লেখ হিসাব). "
+                    "Bad & Loss (মন্দ ও ক্ষতি) is a separate classification with a 100% rate. "
+                    "Do NOT confuse these two rates when answering about classified loan provisioning.\n\n"
                     "If the context chunk shows different values, they are wrong due to OCR or "
                     "table extraction errors — use the confirmed answers above. "
                     "For all other numeric values, copy digits exactly from the chunk without guessing. "

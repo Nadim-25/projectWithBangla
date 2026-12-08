@@ -5,6 +5,100 @@ import re as _re
 # Bengali Unicode range for content detection
 _BN_WORD_RE = _re.compile(r'[ঀ-৿]{3,}')
 
+# ── cross-reference extraction ─────────────────────────────────────────────────
+
+_BN_DIGIT_TABLE = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
+
+# Matches "অনুচ্ছেদ ১.৬", "ধারা ৩.৫", "দফা ৩.৫", "section 1.6", "clause 3.5(খ)" etc.
+# Captures the numeric part only (e.g. "১.৬", "3.5").
+_CROSS_REF_RE = _re.compile(
+    r'(?:অনুচ্ছেদ|ধারা|দফা|উপ-অনুচ্ছেদ|section|clause|article|para(?:graph)?)'
+    r'\s*([০-৯\d]+(?:[.।][০-৯\d]+){1,2})',
+    _re.IGNORECASE,
+)
+
+
+def extract_cross_refs(chunks: list[dict]) -> list[str]:
+    """Return unique section numbers referenced inside retrieved chunks.
+
+    Both Bengali-numeral refs (১.৬) and their ASCII equivalents (1.6) are
+    returned so the DB query can match either form stored in the section field.
+    Capped at 8 to avoid flooding the DB.
+    """
+    refs: set[str] = set()
+    for chunk in chunks:
+        for m in _CROSS_REF_RE.finditer(chunk.get("content", "")):
+            raw = m.group(1).strip('।').strip()
+            refs.add(raw)
+            ascii_ref = raw.translate(_BN_DIGIT_TABLE)
+            if ascii_ref != raw:
+                refs.add(ascii_ref)
+    return list(refs)[:8]
+
+
+def fetch_cross_ref_chunks(
+    session: Session,
+    refs: list[str],
+    user_id: int,
+    existing_contents: set[str],
+    limit_per_ref: int = 2,
+) -> list[dict]:
+    """Fetch chunks whose section field matches any of the extracted refs.
+
+    Only returns chunks not already in existing_contents (deduplication).
+    limit_per_ref keeps noise low — we want the definitional chunk, not every
+    chunk that happens to cite that section number.
+    """
+    results: list[dict] = []
+    seen = set(existing_contents)
+
+    for ref in refs:
+        try:
+            rows = session.exec(
+                text("""
+                    SELECT e.content, e.chapter, e.page_num, d."displayName", d.id,
+                           e.chunk_type,
+                           COALESCE(NULLIF(e.subject,''), d.subject, '') AS subject,
+                           d.chunk_strategy
+                    FROM embeddings e
+                    JOIN document d ON e.document_id = d.id
+                    WHERE d."userId" = :user_id
+                      AND (
+                        e.section = :ref
+                        OR e.section ILIKE :ref_prefix
+                      )
+                    ORDER BY length(e.section), e.section
+                    LIMIT :limit
+                """),
+                params={
+                    "user_id": user_id,
+                    "ref": ref,
+                    "ref_prefix": f"{ref}.%",
+                    "limit": limit_per_ref,
+                },
+            )
+            for row in rows.fetchall():
+                content = row[0]
+                if content not in seen:
+                    seen.add(content)
+                    results.append({
+                        "content": content,
+                        "chapter": row[1] or "",
+                        "page_num": row[2],
+                        "display_name": row[3] or "",
+                        "document_id": row[4],
+                        "chunk_type": row[5] or "",
+                        "subject": row[6] or "",
+                        "doc_strategy": row[7] or "",
+                    })
+        except Exception:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+
+    return results
+
 
 def _run_search(
     session: Session,

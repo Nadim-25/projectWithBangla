@@ -27,16 +27,29 @@ services:
       FRONTEND_URL: ${FRONTEND_URL}
       MAIL_USERNAME: ${MAIL_USERNAME}
       MAIL_PASSWORD: ${MAIL_PASSWORD}
-      MAIL_FROM: noreply@example.com
-      MAIL_PORT: "2525"
-      MAIL_SERVER: sandbox.smtp.mailtrap.io
-      MAIL_FROM_NAME: AI APP
+      MAIL_FROM: ${MAIL_FROM:-noreply@example.com}
+      MAIL_PORT: ${MAIL_PORT:-2525}
+      MAIL_SERVER: ${MAIL_SERVER:-sandbox.smtp.mailtrap.io}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI APP}
     volumes:
       - uploads_data:/app/uploads
     ports:
       - "127.0.0.1:10000:10000"
     depends_on:
       - db
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+    container_name: app_frontend
+    restart: always
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:
