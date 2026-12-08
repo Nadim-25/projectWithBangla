@@ -3,6 +3,7 @@ import magic
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, status
 from typing import Optional
 from sqlmodel import Session, select
+from sqlalchemy import or_
 from datetime import datetime, timezone, date, timedelta
 from utils.database import get_database
 from utils.storage import upload_file, delete_file
@@ -223,9 +224,17 @@ def getAllDocs(
     session: Session = Depends(get_database),
     current_user: User = Depends(get_current_user),
 ):
+    # Return all admin-uploaded docs plus the current user's own docs.
+    # Regular users have no uploads of their own but need to see admin circulars.
     docs = session.exec(
         select(Document)
-        .where(Document.userId == current_user.id)
+        .join(User, Document.userId == User.id)
+        .where(
+            or_(
+                User.role == "admin",
+                Document.userId == current_user.id,
+            )
+        )
         .order_by(Document.published_date.desc().nullslast(), Document.createdAt.desc())
     ).all()
     return docs
@@ -244,8 +253,12 @@ def get_recent_circulars(
     cutoff = date.today() - timedelta(days=days)
     docs = session.exec(
         select(Document)
+        .join(User, Document.userId == User.id)
         .where(
-            Document.userId == current_user.id,
+            or_(
+                User.role == "admin",
+                Document.userId == current_user.id,
+            ),
             Document.published_date != None,
             Document.published_date >= cutoff,
         )

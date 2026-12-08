@@ -996,8 +996,15 @@ def get_document_page(
 
     storage_dir = os.getenv("STORAGE_DIR", "/app/uploads")
 
+    from sqlalchemy import or_ as _or_
+    from user.model import User as _User
     doc = session.exec(
-        select(Document).where(Document.id == doc_id, Document.userId == current_user.id)
+        select(Document)
+        .join(_User, Document.userId == _User.id)
+        .where(
+            Document.id == doc_id,
+            _or_(_User.role == "admin", Document.userId == current_user.id),
+        )
     ).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1034,8 +1041,15 @@ def get_document_page_count(
     import pypdfium2 as pdfium
 
     storage_dir = os.getenv("STORAGE_DIR", "/app/uploads")
+    from sqlalchemy import or_ as _or_
+    from user.model import User as _User
     doc = session.exec(
-        select(Document).where(Document.id == doc_id, Document.userId == current_user.id)
+        select(Document)
+        .join(_User, Document.userId == _User.id)
+        .where(
+            Document.id == doc_id,
+            _or_(_User.role == "admin", Document.userId == current_user.id),
+        )
     ).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
