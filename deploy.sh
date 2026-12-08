@@ -17,9 +17,7 @@ docker compose exec backend python -m alembic upgrade head || \
   docker compose exec backend python create_tables.py 2>/dev/null || \
   echo "  (no migration tool found — tables unchanged)"
 
-echo "==> Installing nginx config..."
-sudo cp nginx/nginx.conf /etc/nginx/sites-available/app
-sudo ln -sf /etc/nginx/sites-available/app /etc/nginx/sites-enabled/app
+echo "==> Reloading nginx..."
 sudo nginx -t && sudo systemctl reload nginx
 
 echo "==> Done. Services running:"
