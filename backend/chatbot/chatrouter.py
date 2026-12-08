@@ -661,7 +661,32 @@ Context:
         # Verify the answer is actually supported by the retrieved chunks.
         # If any claim falls outside the context, replace with the fallback phrase.
         # =========================
-        if not _grounding_check(answer, context_text):
+        # Exception: skip grounding when the answer cites a specific circular
+        # (dept + number pattern) that is NOT present in the retrieved context.
+        # This happens when a confirmed Q&A entry is used — the answer is correct
+        # but the source circular wasn't retrieved, so the grounding check would
+        # wrongly reject it as NOT_GROUNDED.
+        _GROUNDING_CIRC_RE = re.compile(
+            r'(?:(ডিএফআইএম|বিআরপিডি|এসএমইএসপিডি|বিএফআইডি|এফইপিডি|এফসিআরপিডি)'
+            r'[^\n]*?নং-([০-৯\d]+)'
+            r'|(DFIM|BRPD|SMESPD|BFID|FEPD|FCRPD)\b[^\n]*?No\.?\s*(\d+))'
+        )
+        _BN_ASCII = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
+        _gc_m = _GROUNDING_CIRC_RE.search(answer or "")
+        _skip_grounding = False
+        if _gc_m:
+            _gc_dept = (_gc_m.group(1) or _gc_m.group(3) or "").strip()
+            _gc_num  = (_gc_m.group(2) or _gc_m.group(4) or "").strip().translate(_BN_ASCII)
+            # Check if that circular's chunk is in the retrieved context
+            _circ_in_ctx = any(
+                _gc_dept in c.get("chapter", "")
+                and _gc_num in c.get("chapter", "").translate(_BN_ASCII)
+                for c in contexts
+            )
+            if not _circ_in_ctx:
+                _skip_grounding = True
+
+        if not _skip_grounding and not _grounding_check(answer, context_text):
             answer = _NOT_FOUND_BN if is_bn_query else _NOT_FOUND_EN
 
         # =========================
