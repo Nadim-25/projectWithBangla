@@ -633,19 +633,14 @@ def chat(req: ChatRequest, session: Session = Depends(get_database), current_use
         bn_retrieved = sum(1 for ctx in contexts if _label_chunk(ctx) == "[Bengali Circular]")
         content_mostly_bengali = bn_retrieved > len(contexts) // 2
 
-        # Directive logic:
-        # - English question + not Bengali-dominated -> prefer English, allow Bengali
-        #   only if Bengali chunks are the sole relevant source.
-        # - English question + Bengali-dominated -> force Bengali.
-        # - Bengali question -> no directive needed (system prompt handles it).
-        if not is_bn_query and not content_mostly_bengali:
-            lang_directive = (
-                "LANGUAGE INSTRUCTION: This question is in English. "
-                "If [English Document] chunks directly answer this question, respond in English. "
-                "Only use Bengali if [Bengali Circular] chunks are the sole source of the answer "
-                "and no [English Document] chunk addresses this specific topic.\n"
-            )
-        elif has_bn and content_mostly_bengali:
+        # Answer language follows the SOURCE CHUNK language, not the question language:
+        # Bengali circular chunks → Bengali answer, English document chunks → English answer.
+        # The system prompt already states this rule. The directive below only
+        # reinforces it when Bengali content dominates — without it the LLM can
+        # drift to English when seeing English abbreviations in Bengali chunks.
+        # No English directive is added: when English chunks dominate the system
+        # prompt rule ("best-answer chunk [English Document] → English") is enough.
+        if has_bn and content_mostly_bengali:
             lang_directive = "নির্দেশনা: উত্তরটি অবশ্যই বাংলায় দিতে হবে।\n"
         else:
             lang_directive = ""
@@ -758,9 +753,8 @@ Context:
                 _CMSME_PROV_CONFIRMED_BN if is_bn_query else _CMSME_PROV_CONFIRMED
             )
         elif _is_woman_enterprise_q(question):
-            _py_intercept_answer = (
-                _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
-            )
+            # Source is a Bengali circular — always answer in Bengali.
+            _py_intercept_answer = _WOMAN_ENTERPRISE_CONFIRMED_BN
         elif _is_new_entrepreneur_q(question):
             # Source is a Bengali circular — always answer in Bengali regardless
             # of whether the question was asked in English or Bengali.
