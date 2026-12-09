@@ -762,9 +762,9 @@ Context:
                 _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
             )
         elif _is_new_entrepreneur_q(question):
-            _py_intercept_answer = (
-                _NEW_ENTREPRENEUR_CONFIRMED_BN if is_bn_query else _NEW_ENTREPRENEUR_CONFIRMED
-            )
+            # Source is a Bengali circular — always answer in Bengali regardless
+            # of whether the question was asked in English or Bengali.
+            _py_intercept_answer = _NEW_ENTREPRENEUR_CONFIRMED_BN
 
         # =========================
         # OPENAI CALL
