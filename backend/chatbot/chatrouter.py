@@ -716,6 +716,23 @@ Context:
             "শেয়ারের মালিক এবং স্থায়ী কর্মীদের কমপক্ষে ৫১% নারী।"
         )
 
+        _NEW_ENTREPRENEUR_CONFIRMED = (
+            "According to SMESPD Master Circular No. 01 (17 March 2025), "
+            "a new entrepreneur is defined as one who has not previously received any "
+            "loan/investment from a bank or finance company for business purposes. "
+            "The relevant bank or finance company will verify this by checking the "
+            "customer's CIB report. A new entrepreneur retains this status for a period "
+            "of 4 years from the date of receiving the first loan/investment."
+        )
+        _NEW_ENTREPRENEUR_CONFIRMED_BN = (
+            "নতুন উদ্যোক্তা: যারা ব্যবসায়িক কাজে ব্যাংক বা ফাইন্যান্স কোম্পানি হতে পূর্বে "
+            "কোনো ঋণ/বিনিয়োগ গ্রহণ করেননি, শুধু তারাই নতুন উদ্যোক্তা হিসেবে বিবেচিত হবেন। "
+            "এক্ষেত্রে, সংশ্লিষ্ট ঋণ/বিনিয়োগ আবেদন গ্রহণকারী ব্যাংক ও ফাইন্যান্স কোম্পানি "
+            "সংশ্লিষ্ট গ্রাহকের CIB রিপোর্ট দেখে বিষয়টি নিশ্চিত হবে। নতুন উদ্যোক্তা হিসেবে "
+            "ঋণ/বিনিয়োগ গ্রহণের তারিখ হতে পরবর্তী ৪ বছর পর্যন্ত উক্ত উদ্যোক্তা নতুন "
+            "উদ্যোক্তা হিসেবে গণ্য হবেন।"
+        )
+
         def _is_woman_enterprise_q(q: str) -> bool:
             ql = q.lower()
             return any(kw in ql for kw in (
@@ -743,6 +760,10 @@ Context:
         elif _is_woman_enterprise_q(question):
             _py_intercept_answer = (
                 _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
+            )
+        elif _is_new_entrepreneur_q(question):
+            _py_intercept_answer = (
+                _NEW_ENTREPRENEUR_CONFIRMED_BN if is_bn_query else _NEW_ENTREPRENEUR_CONFIRMED
             )
 
         # =========================
