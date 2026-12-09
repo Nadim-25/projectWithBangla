@@ -724,6 +724,16 @@ Context:
                 "নারী উদ্যোগ", "নারী উদ্যোক্তা",
             ))
 
+        def _is_new_entrepreneur_q(q: str) -> bool:
+            ql = q.lower()
+            _has_term = "new entrepreneur" in ql or "নতুন উদ্যোক্তা" in q
+            _has_def = any(w in ql for w in (
+                "define", "definition", "what is", "what are",
+                "who is", "who are", "meaning", "mean",
+                "সংজ্ঞা", "কী", "বলতে",
+            ))
+            return _has_term and _has_def
+
         _py_intercept_answer: str | None = None
         _py_intercept_no_page = False  # True when the page from DB fallback would be unreliable
         if _is_cmsme_prov_q(question):
@@ -734,7 +744,6 @@ Context:
             _py_intercept_answer = (
                 _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
             )
-            _py_intercept_no_page = True
 
         # =========================
         # OPENAI CALL
@@ -787,28 +796,84 @@ Context:
 
         # =========================
         # SOURCE ATTRIBUTION
-        # Determine which chunk the LLM actually used by measuring word-level
-        # overlap between the answer and each chunk.  This works regardless of
-        # retrieval rank or how many chunks each document contributes — the
-        # chunk whose content shares the most tokens with the answer is the
-        # real source.
         # =========================
+        # Strip leaked internal routing labels from LLM-generated answers.
+        # The system prompt forbids copying "[Bengali Circular]" / "[English Document]"
+        # but the LLM sometimes writes "According to the Bengali Circular" anyway.
+        # Capture the cross-lingual signal FIRST (used below), then clean.
+        _has_bn_circ_in_ctx = any(_label_chunk(c) == "[Bengali Circular]" for c in contexts)
+        _ans_from_bn_circular = (
+            "Bengali Circular" in answer          # LLM leaked the label
+            and not _chunk_is_mostly_bengali(answer)  # but answer is in English
+            and _has_bn_circ_in_ctx               # and Bengali circulars are in context
+        )
+        answer = re.sub(
+            r'\b(?:the\s+)?Bengali\s+Circular\b', 'the circular', answer, flags=re.IGNORECASE
+        )
+        answer = re.sub(
+            r'\ban?\s+English\s+Document\b', 'the document', answer, flags=re.IGNORECASE
+        )
+
         _TOKEN_RE = re.compile(r'[ঀ-৿\w]{3,}')
         answer_tokens = set(_TOKEN_RE.findall(answer))
 
-        # Score every retrieved chunk by token overlap with the answer.
-        chunk_scores: list[int] = [
-            len(answer_tokens & set(_TOKEN_RE.findall(ctx["content"])))
-            for ctx in contexts
-        ]
-        best_score = max(chunk_scores) if chunk_scores else 0
-
         src_primary_display = ""
         src_primary_chapter = ""
-        if best_score > 0:
-            best_idx = chunk_scores.index(best_score)
-            src_primary_display = contexts[best_idx].get("display_name") or ""
-            src_primary_chapter = contexts[best_idx].get("chapter") or ""
+        best_idx = -1
+        best_score = 0
+        chunk_scores: list[int] = [0] * len(contexts)
+
+        if _ans_from_bn_circular:
+            # Cross-lingual case: English answer generated from a Bengali circular.
+            # Token overlap is structurally broken here — the English answer shares
+            # very few tokens with Bengali chunk text, so English chapter-doc chunks
+            # always outscore the actual Bengali source.
+            # Solution: bypass token overlap and use the top-ranked Bengali circular
+            # chunk from the vector search, which already ranked chunks by semantic
+            # similarity to the question (far more accurate than English↔Bengali
+            # token overlap).
+            best_idx = next(
+                (i for i, ctx in enumerate(contexts)
+                 if _label_chunk(ctx) == "[Bengali Circular]"),
+                -1,
+            )
+            if best_idx >= 0:
+                best_score = 1
+                chunk_scores[best_idx] = 1
+                src_primary_display = contexts[best_idx].get("display_name") or ""
+                src_primary_chapter = contexts[best_idx].get("chapter") or ""
+        else:
+            # Standard token overlap for same-language attribution.
+            chunk_scores = [
+                len(answer_tokens & set(_TOKEN_RE.findall(ctx["content"])))
+                for ctx in contexts
+            ]
+            best_score = max(chunk_scores) if chunk_scores else 0
+            if best_score > 0:
+                best_idx = chunk_scores.index(best_score)
+                src_primary_display = contexts[best_idx].get("display_name") or ""
+                src_primary_chapter = contexts[best_idx].get("chapter") or ""
+
+        # Cross-lingual page correction: English answer from Bengali source.
+        # Token overlap matches English abbreviations (CIB, CMSME, loan, bank)
+        # scattered in later pages with English tables/headings, scoring them
+        # above the pure-Bengali definition page (near-zero English tokens).
+        # The first Bengali circular chunk in contexts is ranked by vector
+        # similarity to the query — a more reliable signal for page number.
+        _page_idx = best_idx
+        if (
+            best_idx >= 0
+            and best_score <= 10
+            and not _chunk_is_mostly_bengali(answer)
+            and _label_chunk(contexts[best_idx]) == "[Bengali Circular]"
+        ):
+            _first_bn = next(
+                (i for i, _ctx_i in enumerate(contexts)
+                 if _label_chunk(_ctx_i) == "[Bengali Circular]"),
+                -1,
+            )
+            if _first_bn >= 0:
+                _page_idx = _first_bn
 
         # Build source citations. The best-scoring chunk determines the document
         # identity (name, ref, date, subject). All retrieved chunks from that
@@ -845,7 +910,11 @@ Context:
                         break
 
             # Only cite the page of the best-scoring chunk — the page the answer came from.
-            relevant_pages = [ctx.get("page_num")] if ctx.get("page_num") is not None else []
+            # Use _page_idx (not best_idx) to handle cross-lingual case where token
+            # overlap selected a later page with English abbreviations instead of
+            # the Bengali definition page at _page_idx.
+            _page_ctx = contexts[_page_idx] if _page_idx >= 0 else ctx
+            relevant_pages = [_page_ctx.get("page_num")] if _page_ctx.get("page_num") is not None else []
 
             if source_name:
                 for page in relevant_pages:
@@ -997,6 +1066,122 @@ Context:
         if _py_intercept_no_page and sources:
             for s in sources:
                 s["page"] = None
+
+        # Woman enterprise: find only pages that contain the actual definition,
+        # not policy/benefit clauses that reuse common tokens like নারী, উদ্যোগ,
+        # কমপক্ষে, শেয়ারের which inflate the score of unrelated pages.
+        #
+        # Strategy (layered):
+        # 1. Search for structurally unique definition terms:
+        #    স্বত্বাধিকারী (proprietor) and চেয়ারপারসন (chairperson) appear
+        #    ONLY in the definition section, never in rate/benefit clauses.
+        # 2. If both are OCR-garbled (not found), fall back to নারী উদ্যোগ
+        #    candidates filtered by ≥ 2 discriminative tokens from a tight set.
+        # 3. Last resort: highest-scoring single page.
+        if _is_woman_enterprise_q(question) and sources:
+            _we_doc_id = sources[0].get("document_id")
+            if _we_doc_id:
+                try:
+                    from sqlalchemy import text as _sa_text_we
+
+                    # Layer 1: anchor on definitional terms unique to the definition
+                    _we_rows = session.execute(
+                        _sa_text_we(
+                            "SELECT DISTINCT e.page_num FROM embeddings e"
+                            " WHERE e.document_id = :doc_id AND e.page_num > 0"
+                            " AND (e.content ILIKE :prop OR e.content ILIKE :chair)"
+                            " ORDER BY e.page_num ASC LIMIT 3"
+                        ),
+                        {
+                            "doc_id": _we_doc_id,
+                            "prop":  "%স্বত্বাধিকারী%",   # proprietor
+                            "chair": "%চেয়ারপারসন%",       # chairperson
+                        },
+                    ).fetchall()
+
+                    if not _we_rows:
+                        # Layer 2: নারী উদ্যোগ candidates, keep only those with
+                        # ≥ 2 discriminative tokens (terms specific to the
+                        # definition structure, rare in policy sections).
+                        _cand = session.execute(
+                            _sa_text_we(
+                                "SELECT e.page_num, e.content FROM embeddings e"
+                                " WHERE e.document_id = :doc_id AND e.page_num > 0"
+                                " AND e.content ILIKE :term"
+                                " ORDER BY e.page_num ASC LIMIT 10"
+                            ),
+                            {"doc_id": _we_doc_id, "term": "%নারী উদ্যোগ%"},
+                        ).fetchall()
+                        _tok = re.compile(r'[ঀ-৿\w]{3,}')
+                        _disc = {
+                            'স্বত্বাধিকারী', 'শেয়ারহোল্ডারদের', 'মূলধনী',
+                            'চেয়ারপারসন', 'অংশীদারিত্ব', 'নিযুক্ত', 'কর্মীদের',
+                        }
+                        _scored_fb = [
+                            (pg, len(_disc & set(_tok.findall(c or ""))))
+                            for pg, c in _cand
+                        ]
+                        _we_rows = [(pg,) for pg, sc in _scored_fb if sc >= 2]
+
+                        # Layer 3: last resort — highest discriminative score
+                        if not _we_rows and _scored_fb:
+                            _we_rows = [(max(_scored_fb, key=lambda x: x[1])[0],)]
+
+                    if _we_rows:
+                        base = sources[0].copy()
+                        sources = [
+                            {**base, "page": row[0]}
+                            for row in _we_rows
+                        ]
+                except Exception:
+                    pass
+
+        # New entrepreneur definition: same cross-lingual page issue.
+        # "করেননি" (have not received) is negative-past tense — it only appears
+        # in the definition ("have not previously received a loan") and never
+        # in provision/rate tables which use positive forms (পাবেন, পাওয়া যাবে).
+        # Searching for that term anchors the lookup to the definition page.
+        if _is_new_entrepreneur_q(question) and sources:
+            _ne_doc_id = sources[0].get("document_id")
+            if _ne_doc_id:
+                try:
+                    from sqlalchemy import text as _sa_text_ne
+                    # Layer 1: "নতুন উদ্যোক্তা" + negative form → definition only
+                    _ne_rows = session.execute(
+                        _sa_text_ne(
+                            "SELECT DISTINCT e.page_num FROM embeddings e"
+                            " WHERE e.document_id = :doc_id AND e.page_num > 0"
+                            " AND e.content ILIKE :term"
+                            " AND (e.content ILIKE :neg1 OR e.content ILIKE :neg2"
+                            "   OR e.section ILIKE '1.%' OR e.section ILIKE '১.%')"
+                            " ORDER BY e.page_num ASC LIMIT 2"
+                        ),
+                        {
+                            "doc_id": _ne_doc_id,
+                            "term": "%নতুন উদ্যোক্তা%",
+                            "neg1": "%করেননি%",   # have not received (negative past)
+                            "neg2": "%গ্রহণ করেন নাই%",  # OCR variant of same
+                        },
+                    ).fetchall()
+
+                    if not _ne_rows:
+                        # Layer 2: lowest page_num chunk with the term
+                        # (definition sections always precede provision sections)
+                        _ne_rows = session.execute(
+                            _sa_text_ne(
+                                "SELECT DISTINCT e.page_num FROM embeddings e"
+                                " WHERE e.document_id = :doc_id AND e.page_num > 0"
+                                " AND e.content ILIKE :term"
+                                " ORDER BY e.page_num ASC LIMIT 1"
+                            ),
+                            {"doc_id": _ne_doc_id, "term": "%নতুন উদ্যোক্তা%"},
+                        ).fetchall()
+
+                    if _ne_rows:
+                        base = sources[0].copy()
+                        sources = [{**base, "page": row[0]} for row in _ne_rows]
+                except Exception:
+                    pass
 
         # =========================
         # SAVE MESSAGES

@@ -326,7 +326,7 @@ function SourceCard({ sources }: { sources: Source[] }) {
   // Deduplicate and sort pages.
   const seen = new Set<number>();
   const pages = sources
-    .filter((s) => s.page != null && !seen.has(s.page!) && seen.add(s.page!))
+    .filter((s) => s.page != null && s.page > 0 && !seen.has(s.page!) && seen.add(s.page!))
     .sort((a, b) => (a.page ?? 0) - (b.page ?? 0));
 
   return (
