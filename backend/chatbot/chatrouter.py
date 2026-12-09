@@ -899,7 +899,8 @@ Context:
                                 " COALESCE(NULLIF(e.subject,''), d.subject, '') AS subject"
                                 " FROM embeddings e"
                                 " JOIN document d ON e.document_id = d.id"
-                                " WHERE d.\"userId\" = :user_id AND ("
+                                " JOIN users u ON d.\"userId\" = u.id"
+                                " WHERE (d.\"userId\" = :user_id OR u.role = 'admin') AND ("
                                 + " OR ".join(
                                     f"e.chapter ILIKE :dept{i}"
                                     for i in range(len(_dv_list))

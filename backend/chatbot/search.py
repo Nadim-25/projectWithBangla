@@ -62,7 +62,8 @@ def fetch_cross_ref_chunks(
                            d.chunk_strategy
                     FROM embeddings e
                     JOIN document d ON e.document_id = d.id
-                    WHERE d."userId" = :user_id
+                    JOIN users u ON d."userId" = u.id
+                    WHERE (d."userId" = :user_id OR u.role = 'admin')
                       AND (
                         e.section = :ref
                         OR e.section ILIKE :ref_prefix
@@ -140,7 +141,8 @@ def _run_search(
                    d.chunk_strategy
             FROM embeddings e
             JOIN document d ON e.document_id = d.id
-            WHERE d."userId" = :user_id
+            JOIN users u ON d."userId" = u.id
+            WHERE (d."userId" = :user_id OR u.role = 'admin')
               {lang_filter}
             ORDER BY e.embedding <-> CAST(:embedding AS vector)
             LIMIT :limit
@@ -197,7 +199,8 @@ def _keyword_search_bn(
                            d.chunk_strategy
                     FROM embeddings e
                     JOIN document d ON e.document_id = d.id
-                    WHERE d."userId" = :user_id
+                    JOIN users u ON d."userId" = u.id
+                    WHERE (d."userId" = :user_id OR u.role = 'admin')
                       AND (
                         e.chunk_type IN ('circular_section', 'circular_narrative', 'circular_page', 'table_vision')
                         OR e.content ~ '[ঀ-৿]'
@@ -248,7 +251,8 @@ def _keyword_search_bn(
                            d.chunk_strategy
                     FROM embeddings e
                     JOIN document d ON e.document_id = d.id
-                    WHERE d."userId" = :user_id
+                    JOIN users u ON d."userId" = u.id
+                    WHERE (d."userId" = :user_id OR u.role = 'admin')
                       AND (
                         e.chunk_type IN ('circular_section', 'circular_narrative', 'circular_page', 'table_vision')
                         OR e.content ~ '[ঀ-৿]'
@@ -369,7 +373,8 @@ def user_has_bengali_docs(session: Session, user_id: int) -> bool:
                 SELECT 1
                 FROM embeddings e
                 JOIN document d ON e.document_id = d.id
-                WHERE d."userId" = :user_id
+                JOIN users u ON d."userId" = u.id
+                WHERE (d."userId" = :user_id OR u.role = 'admin')
                   AND (
                     e.chunk_type IN ('circular_section', 'circular_narrative', 'circular_page', 'table_vision')
                     OR e.content ~ '[ঀ-৿]'
