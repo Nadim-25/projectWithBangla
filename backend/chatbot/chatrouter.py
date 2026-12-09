@@ -749,9 +749,8 @@ Context:
         _py_intercept_answer: str | None = None
         _py_intercept_no_page = False  # True when the page from DB fallback would be unreliable
         if _is_cmsme_prov_q(question):
-            _py_intercept_answer = (
-                _CMSME_PROV_CONFIRMED_BN if is_bn_query else _CMSME_PROV_CONFIRMED
-            )
+            # Source is a Bengali circular — always answer in Bengali.
+            _py_intercept_answer = _CMSME_PROV_CONFIRMED_BN
         elif _is_woman_enterprise_q(question):
             # Source is a Bengali circular — always answer in Bengali.
             _py_intercept_answer = _WOMAN_ENTERPRISE_CONFIRMED_BN
