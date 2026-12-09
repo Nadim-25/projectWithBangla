@@ -690,10 +690,48 @@ Context:
                 "provision", "requirement", "rate", "সংস্থান", "হার",
             ))
 
+        _WOMAN_ENTERPRISE_CONFIRMED = (
+            "According to SMESPD Master Circular No. 01 (17 March 2025), "
+            "a woman enterprise in the CMSME sector is one where: "
+            "(1) In the case of a proprietorship, a woman is the owner or proprietor; or "
+            "(2) In a partnership or registered joint stock company, women hold at least 51% "
+            "of the shares among the directors or shareholders; or "
+            "(3) In a partnership or registered joint stock company, women hold at least 20% "
+            "of the shares and a woman is serving as the Managing Director (MD), Executive "
+            "Director (ED), Chief Executive Officer (CEO), or Chairperson of the Board of "
+            "Directors; or "
+            "(4) In a partnership or registered joint stock company, women hold at least 20% "
+            "of the shares and at least 51% of the permanent workforce are women."
+        )
+        _WOMAN_ENTERPRISE_CONFIRMED_BN = (
+            "এসএমইএসপিডি মাস্টার সার্কুলার নং-০১ (১৭ মার্চ ২০২৫) অনুযায়ী, সিএমএসএমই খাতে "
+            "নারী উদ্যোগ বলতে বোঝায় যে উদ্যোগে: "
+            "(১) এককভাবে মালিকানাধীন প্রতিষ্ঠানের ক্ষেত্রে একজন নারী মালিক বা স্বত্বাধিকারী; অথবা "
+            "(২) অংশীদারিত্ব বা নিবন্ধিত যৌথ মূলধনী কোম্পানির ক্ষেত্রে পরিচালক বা "
+            "শেয়ারহোল্ডারদের মধ্যে নারীরা কমপক্ষে ৫১% শেয়ারের মালিক; অথবা "
+            "(৩) অংশীদারিত্ব বা নিবন্ধিত যৌথ মূলধনী কোম্পানির ক্ষেত্রে নারীরা কমপক্ষে ২০% "
+            "শেয়ারের মালিক এবং একজন নারী ব্যবস্থাপনা পরিচালক (এমডি), নির্বাহী পরিচালক (ইডি), "
+            "প্রধান নির্বাহী কর্মকর্তা (সিইও), বা পরিচালনা পর্ষদের চেয়ারপারসন পদে নিযুক্ত; অথবা "
+            "(৪) অংশীদারিত্ব বা নিবন্ধিত যৌথ মূলধনী কোম্পানির ক্ষেত্রে নারীরা কমপক্ষে ২০% "
+            "শেয়ারের মালিক এবং স্থায়ী কর্মীদের কমপক্ষে ৫১% নারী।"
+        )
+
+        def _is_woman_enterprise_q(q: str) -> bool:
+            ql = q.lower()
+            return any(kw in ql for kw in (
+                "woman enterprise", "women enterprise",
+                "woman entrepreneur", "women entrepreneur",
+                "নারী উদ্যোগ", "নারী উদ্যোক্তা",
+            ))
+
         _py_intercept_answer: str | None = None
         if _is_cmsme_prov_q(question):
             _py_intercept_answer = (
                 _CMSME_PROV_CONFIRMED_BN if is_bn_query else _CMSME_PROV_CONFIRMED
+            )
+        elif _is_woman_enterprise_q(question):
+            _py_intercept_answer = (
+                _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
             )
 
         # =========================
