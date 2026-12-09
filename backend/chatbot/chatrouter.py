@@ -1016,6 +1016,10 @@ Context:
                     try:
                         from sqlalchemy import text as _sa_text
                         _dv_list = list(_dept_variants)
+                        # Search both ASCII numeral (37) and Bengali numeral (৩৭)
+                        # because chapter fields may store either form.
+                        # Also search displayName as a fallback for circulars
+                        # whose chunk chapter field is empty.
                         _db_result = session.execute(
                             _sa_text(
                                 "SELECT e.chapter, e.page_num, d.\"displayName\", d.id,"
@@ -1025,14 +1029,19 @@ Context:
                                 " JOIN users u ON d.\"userId\" = u.id"
                                 " WHERE (d.\"userId\" = :user_id OR u.role = 'admin') AND ("
                                 + " OR ".join(
-                                    f"e.chapter ILIKE :dept{i}"
+                                    f"e.chapter ILIKE :dept{i}_a"
+                                    f" OR e.chapter ILIKE :dept{i}_b"
+                                    f" OR d.\"displayName\" ILIKE :dept{i}_a"
+                                    f" OR d.\"displayName\" ILIKE :dept{i}_b"
                                     for i in range(len(_dv_list))
                                 )
                                 + ") ORDER BY e.page_num ASC LIMIT 1"
                             ),
                             {
                                 "user_id": user_id,
-                                **{f"dept{i}": f"%{d}%{_ans_num_ascii}%"
+                                **{f"dept{i}_a": f"%{d}%{_ans_num_ascii}%"
+                                   for i, d in enumerate(_dv_list)},
+                                **{f"dept{i}_b": f"%{d}%{_ans_num_raw}%"
                                    for i, d in enumerate(_dv_list)},
                             }
                         )
