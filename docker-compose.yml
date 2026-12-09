@@ -32,6 +32,7 @@ services:
       MAIL_SERVER: ${MAIL_SERVER:-sandbox.smtp.mailtrap.io}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI APP}
     volumes:
+      - ./backend:/app
       - uploads_data:/app/uploads
     ports:
       - "127.0.0.1:10000:10000"
