@@ -725,6 +725,7 @@ Context:
             ))
 
         _py_intercept_answer: str | None = None
+        _py_intercept_no_page = False  # True when the page from DB fallback would be unreliable
         if _is_cmsme_prov_q(question):
             _py_intercept_answer = (
                 _CMSME_PROV_CONFIRMED_BN if is_bn_query else _CMSME_PROV_CONFIRMED
@@ -733,6 +734,7 @@ Context:
             _py_intercept_answer = (
                 _WOMAN_ENTERPRISE_CONFIRMED_BN if is_bn_query else _WOMAN_ENTERPRISE_CONFIRMED
             )
+            _py_intercept_no_page = True
 
         # =========================
         # OPENAI CALL
@@ -988,6 +990,13 @@ Context:
                     s["circular_ref"] = best_ref
                 if not s.get("circular_date"):
                     s["circular_date"] = best_date
+
+        # For intercepts where the page from DB fallback is unreliable
+        # (long circular, definition not at page 1), suppress page rather
+        # than display a wrong number.
+        if _py_intercept_no_page and sources:
+            for s in sources:
+                s["page"] = None
 
         # =========================
         # SAVE MESSAGES
